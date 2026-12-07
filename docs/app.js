@@ -18,7 +18,7 @@ const state = {
   rvFilter: { kind: "", field: "", who: "", stage: "_open", q: "", sort: ["accepted", -1] },
 };
 
-const PAGES = { dashboard: "대시보드", notices: "공지사항", events: "팀 일정", tasks: "팀주간업무", personal: "개인별업무", orders: "업무지시", reviews: "협의검토", duty: "업무분장", minutes: "회의록", pclog: "공용 PC 사용대장", supply: "사무용품 신청대장", admlog: "사용 로그", leave: "복무관리" };
+const PAGES = { dashboard: "대시보드", notices: "공지사항", events: "팀 일정", tasks: "팀주간업무", personal: "개인별업무", orders: "업무 요청", reviews: "협의검토", duty: "업무분장", minutes: "회의록", pclog: "공용 PC 사용대장", supply: "사무용품 신청대장", admlog: "사용 로그", leave: "복무관리" };
 const LEAVE_CATS = ["연차", "오전반차", "오후반차", "공가"];
 const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 const $ = (s, el = document) => el.querySelector(s);
@@ -242,7 +242,7 @@ async function fetchWeb() {
     must(sb.from("hr_events").select("*").order("start_date")),
     must(sb.from("hr_supply").select("*")),
     must(sb.from("hr_minutes").select("*")),
-    state.user?.admin ? must(sb.from("hr_orders").select("*")) : [],  // 업무지시는 팀장(관리자)만(DB 규칙)
+    state.user?.admin ? must(sb.from("hr_orders").select("*")) : [],  // 업무 요청은 팀장(관리자)만(DB 규칙)
   ]);
   return { notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders };
 }
@@ -580,7 +580,7 @@ function render() {
 
   document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("active", a.dataset.page === state.page));
   if (state.page === "admlog" && !state.user?.logViewer) state.page = "dashboard";  // 사용 로그는 열람 권한자만
-  if (state.page === "orders" && !state.user?.admin) state.page = "dashboard";     // 업무지시는 팀장(관리자)만
+  if (state.page === "orders" && !state.user?.admin) state.page = "dashboard";     // 업무 요청은 팀장(관리자)만
   Object.keys(PAGES).forEach(p => ($("#page-" + p).hidden = p !== state.page));
   $("#pageTitle").textContent = PAGES[state.page];
   ({ dashboard: renderDashboard, notices: renderNotices, events: renderEvents, duty: renderDuty, tasks: renderTasks, personal: renderPersonal, orders: renderOrders, reviews: renderReviews, pclog: renderPcLog, supply: renderSupply, minutes: renderMinutes, admlog: renderAdmLog, leave: renderLeave })[state.page]();
@@ -1439,8 +1439,8 @@ function openTask(w, t) {
   });
 }
 
-/* ------------------------------------------------------------ 업무지시 (팀장만) */
-// 팀장(관리자)이 팀원에게 지시한 사항을 기록한다. hr_orders는 관리자만 읽고 쓴다(DB 규칙) — 담당 팀원에게도 보이지 않는다.
+/* ------------------------------------------------------------ 업무 요청 (팀장만) */
+// 팀장(관리자)이 팀원에게 요청한 사항을 기록한다. hr_orders는 관리자만 읽고 쓴다(DB 규칙) — 담당 팀원에게도 보이지 않는다.
 const O_STATUS = ["진행 중", "완료", "보류"];
 const O_STATUS_CLS = { "진행 중": "ps-run", "완료": "ps-done", "보류": "ps-wait" };
 const orderLate = o => o.status === "진행 중" && o.due && o.due < state.data.today;
@@ -1466,9 +1466,9 @@ function renderOrders() {
   el.innerHTML = `
     <div class="toolbar">
       <div class="seg">${["", ...O_STATUS].map(s => `<button data-os="${s}" class="${state.oStatus === s ? "on" : ""}">${s || "전체"} ${s ? cnt(s) : base.length}</button>`).join("")}</div>
-      <input id="ordQ" placeholder="검색 (지시 사항·내용·결과·담당)" value="${esc(state.oQuery)}" style="margin-left:auto;min-width:220px">
+      <input id="ordQ" placeholder="검색 (요청 사항·내용·결과·담당)" value="${esc(state.oQuery)}" style="margin-left:auto;min-width:220px">
       <button class="btn-sec" id="btnOrdXlsx" ${list.length ? "" : "disabled"}>엑셀 다운로드</button>
-      <button class="btn-pri" id="btnNewOrd">+ 업무지시</button>
+      <button class="btn-pri" id="btnNewOrd">+ 업무 요청</button>
     </div>
     <div class="owner-chips">
       <button data-ow="" class="${!state.oWho ? "on" : ""}">전체 <small>${all.length}</small></button>
@@ -1481,7 +1481,7 @@ function renderOrders() {
       <div class="card stat"><div><div class="num">${cnt("보류")}</div><div class="lbl">보류</div></div></div>
     </div>
     <div class="card"><div class="table-wrap"><table class="ptable">
-      <thead><tr><th>지시일</th><th>담당</th><th style="width:36%">지시 사항</th><th>기한</th><th>상태</th><th class="ctr">완료</th><th>완료일</th><th>결과·메모</th><th></th></tr></thead>
+      <thead><tr><th>요청일</th><th>담당</th><th style="width:36%">요청 사항</th><th>기한</th><th>상태</th><th class="ctr">완료</th><th>완료일</th><th>결과·메모</th><th></th></tr></thead>
       <tbody>${list.length ? list.map(o => `<tr>
         <td class="small nowrap">${ymd(o.order_date)}</td>
         <td><div class="who-list">${splitNames(o.assignees).map(who).join("") || `<span class="muted">-</span>`}</div></td>
@@ -1492,7 +1492,7 @@ function renderOrders() {
         <td class="small nowrap">${ymd(o.done)}</td>
         <td class="small">${hl(o.result)}</td>
         <td class="nowrap"><button class="btn-sm" data-oedit="${o.id}">수정</button></td>
-      </tr>`).join("") : `<tr><td colspan="9" class="empty">${all.length ? "조건에 맞는 업무지시가 없습니다." : "아직 기록한 업무지시가 없습니다. ‘+ 업무지시’로 추가하세요."}</td></tr>`}</tbody>
+      </tr>`).join("") : `<tr><td colspan="9" class="empty">${all.length ? "조건에 맞는 업무 요청이 없습니다." : "아직 기록한 업무 요청이 없습니다. ‘+ 업무 요청’으로 추가하세요."}</td></tr>`}</tbody>
     </table></div></div>
     <p class="small muted">※ 이 메뉴는 팀장(관리자)만 보고 쓸 수 있습니다. 담당 팀원을 포함해 다른 팀원에게는 메뉴도 내용도 보이지 않습니다. ‘완료’를 체크하면 완료일이 오늘로 들어갑니다.</p>`;
 
@@ -1519,8 +1519,8 @@ function renderOrders() {
     const btn = ev.currentTarget;
     btn.disabled = true;
     try {
-      await downloadXlsx(`업무지시_${state.data.today}.xlsx`, "업무지시",
-        ["지시일", "담당", "지시 사항", "세부 내용", "기한", "상태", "완료일", "결과·메모"],
+      await downloadXlsx(`업무요청_${state.data.today}.xlsx`, "업무 요청",
+        ["요청일", "담당", "요청 사항", "세부 내용", "기한", "상태", "완료일", "결과·메모"],
         list.map(o => [o.order_date, o.assignees, o.title, o.content, o.due || "", o.status, o.done || "", o.result]));
     } catch (err) { alert(`엑셀 파일을 만들지 못했습니다. (${err.message || err})`); }
     btn.disabled = false;
@@ -1528,12 +1528,12 @@ function renderOrders() {
 }
 function openOrder(o) {
   openForm({
-    title: o ? "업무지시 수정" : "업무지시 기록",
+    title: o ? "업무 요청 수정" : "업무 요청 기록",
     data: o || { order_date: state.data.today, status: "진행 중", assignees: state.oWho || "" },
     fields: [
-      [{ name: "order_date", label: "지시일", type: "date", required: true }, { name: "due", label: "기한", type: "date" }],
+      [{ name: "order_date", label: "요청일", type: "date", required: true }, { name: "due", label: "기한", type: "date" }],
       { name: "assignees", label: "담당 팀원 (여럿 선택 가능)", type: "checks", options: state.data.members.map(m => m.name) },
-      { name: "title", label: "지시 사항", required: true, placeholder: "예: AI 세미나 결의 진행" },
+      { name: "title", label: "요청 사항", required: true, placeholder: "예: AI 세미나 결의 진행" },
       { name: "content", label: "세부 내용", type: "textarea", rows: 3 },
       [{ name: "status", label: "상태", type: "select", options: O_STATUS }, { name: "done", label: "완료일", type: "date", help: "비워 두고 ‘완료’로 저장하면 오늘 날짜" }],
       { name: "result", label: "결과·메모", type: "textarea", rows: 2 },
@@ -1924,7 +1924,7 @@ const LOG_FIELD = { title: "제목", name: "이름", status: "상태", kind: "�
   body: "내용", important: "중요", progress: "진행", plan: "계획", key: "핵심업무", author: "작성자", reviewed: "팀장 검토",
   memo: "메모", assignee: "검토자", draft: "초안", draft_review: "검토본", qty: "수량", price: "회원가", requester: "요청자",
   purpose: "용도", start_at: "사용시작", end_at: "사용종료", hidden: "숨김", content: "내용", due: "마감", data: "표 내용",
-  assignees: "담당", order_date: "지시일", done: "완료일", result: "결과" };
+  assignees: "담당", order_date: "요청일", done: "완료일", result: "결과" };
 async function renderAdmLog() {
   const el = $("#page-admlog");
   const f = (state.logFilter ??= { days: 7, who: "", kind: "" });
