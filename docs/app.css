@@ -572,3 +572,6 @@ td.ctr, th.ctr { text-align: center; }
 .datetext input[data-col] { flex: 1; min-width: 0; }
 .datetext [data-pick] { flex: none; padding: 5px 7px; line-height: 0; }
 .datetext .pick-hidden { position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+
+/* 업무지시: 담당 여럿 */
+.who-list { display: flex; flex-wrap: wrap; gap: 4px 10px; }

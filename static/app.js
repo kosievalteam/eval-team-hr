@@ -18,7 +18,7 @@ const state = {
   rvFilter: { kind: "", field: "", who: "", stage: "_open", q: "", sort: ["accepted", -1] },
 };
 
-const PAGES = { dashboard: "대시보드", notices: "공지사항", events: "팀 일정", tasks: "팀주간업무", personal: "개인별업무", reviews: "협의검토", duty: "업무분장", minutes: "회의록", pclog: "공용 PC 사용대장", supply: "사무용품 신청대장", admlog: "사용 로그", leave: "복무관리" };
+const PAGES = { dashboard: "대시보드", notices: "공지사항", events: "팀 일정", tasks: "팀주간업무", personal: "개인별업무", orders: "업무지시", reviews: "협의검토", duty: "업무분장", minutes: "회의록", pclog: "공용 PC 사용대장", supply: "사무용품 신청대장", admlog: "사용 로그", leave: "복무관리" };
 const LEAVE_CATS = ["연차", "오전반차", "오후반차", "공가"];
 const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 const $ = (s, el = document) => el.querySelector(s);
@@ -230,7 +230,7 @@ async function fetchBase() {
 }
 
 async function fetchWeb() {
-  const [notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes] = await Promise.all([
+  const [notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders] = await Promise.all([
     must(sb.from("hr_notices").select("*")),
     must(sb.from("hr_pc_log").select("*")),
     must(sb.from("hr_leave").select("*")),
@@ -242,8 +242,9 @@ async function fetchWeb() {
     must(sb.from("hr_events").select("*").order("start_date")),
     must(sb.from("hr_supply").select("*")),
     must(sb.from("hr_minutes").select("*")),
+    state.user?.admin ? must(sb.from("hr_orders").select("*")) : [],  // 업무지시는 팀장(관리자)만(DB 규칙)
   ]);
-  return { notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes };
+  return { notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders };
 }
 
 function merge(d, web) {
@@ -253,6 +254,7 @@ function merge(d, web) {
   d.pclog = web.pclog;
   d.supply = web.supply;
   d.minutes = web.minutes;
+  d.orders = web.orders;
   d.duty = web.duty[0] || null;
   d.events = web.events;  // 평가팀 주요 일정
 
@@ -353,6 +355,7 @@ function showErrors(list) {
 function renderUser() {
   const u = state.user;
   document.querySelectorAll(".admin-only").forEach(x => (x.hidden = !u.logViewer));
+  document.querySelectorAll(".lead-only").forEach(x => (x.hidden = !u.admin));
   $("#userBox").innerHTML = `<div class="who"><b>${esc(u.name)}</b>${u.admin ? ` <span class="small">관리자</span>` : ""}</div>
     <button class="link-btn" data-act="pw">비밀번호 변경</button> · <button class="link-btn" data-act="out">로그아웃</button>`;
   $("#userBox [data-act=out]").onclick = async () => { await sb.auth.signOut(); location.reload(); };
@@ -577,9 +580,10 @@ function render() {
 
   document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("active", a.dataset.page === state.page));
   if (state.page === "admlog" && !state.user?.logViewer) state.page = "dashboard";  // 사용 로그는 열람 권한자만
+  if (state.page === "orders" && !state.user?.admin) state.page = "dashboard";     // 업무지시는 팀장(관리자)만
   Object.keys(PAGES).forEach(p => ($("#page-" + p).hidden = p !== state.page));
   $("#pageTitle").textContent = PAGES[state.page];
-  ({ dashboard: renderDashboard, notices: renderNotices, events: renderEvents, duty: renderDuty, tasks: renderTasks, personal: renderPersonal, reviews: renderReviews, pclog: renderPcLog, supply: renderSupply, minutes: renderMinutes, admlog: renderAdmLog, leave: renderLeave })[state.page]();
+  ({ dashboard: renderDashboard, notices: renderNotices, events: renderEvents, duty: renderDuty, tasks: renderTasks, personal: renderPersonal, orders: renderOrders, reviews: renderReviews, pclog: renderPcLog, supply: renderSupply, minutes: renderMinutes, admlog: renderAdmLog, leave: renderLeave })[state.page]();
 }
 
 /* ------------------------------------------------------------ dashboard */
@@ -1435,6 +1439,114 @@ function openTask(w, t) {
   });
 }
 
+/* ------------------------------------------------------------ 업무지시 (팀장만) */
+// 팀장(관리자)이 팀원에게 지시한 사항을 기록한다. hr_orders는 관리자만 읽고 쓴다(DB 규칙) — 담당 팀원에게도 보이지 않는다.
+const O_STATUS = ["진행 중", "완료", "보류"];
+const O_STATUS_CLS = { "진행 중": "ps-run", "완료": "ps-done", "보류": "ps-wait" };
+const orderLate = o => o.status === "진행 중" && o.due && o.due < state.data.today;
+function renderOrders() {
+  const el = $("#page-orders");
+  const all = [...(state.data.orders || [])].sort((a, b) => b.order_date.localeCompare(a.order_date) || b.id - a.id);
+  state.oStatus ??= "";
+  state.oWho ??= "";
+  state.oQuery ??= "";
+  const q = state.oQuery.trim().toLowerCase();
+  const people = ownerOrder(new Set(all.flatMap(o => splitNames(o.assignees))));
+  if (state.oWho && !people.includes(state.oWho)) state.oWho = "";
+  const base = all.filter(o => !state.oWho || splitNames(o.assignees).includes(state.oWho));
+  const list = base.filter(o => (!state.oStatus || o.status === state.oStatus) &&
+    (!q || [o.assignees, o.title, o.content, o.result].join("\n").toLowerCase().includes(q)));
+  const cnt = s => base.filter(o => o.status === s).length;
+  const hl = s => {
+    let h = esc(s);
+    if (q) h = h.replace(new RegExp(esc(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), m => `<mark>${m}</mark>`);
+    return h.replace(/\n/g, "<br>");
+  };
+  const ymd = s => (s ? fmtDate(s) : "-");
+  el.innerHTML = `
+    <div class="toolbar">
+      <div class="seg">${["", ...O_STATUS].map(s => `<button data-os="${s}" class="${state.oStatus === s ? "on" : ""}">${s || "전체"} ${s ? cnt(s) : base.length}</button>`).join("")}</div>
+      <input id="ordQ" placeholder="검색 (지시 사항·내용·결과·담당)" value="${esc(state.oQuery)}" style="margin-left:auto;min-width:220px">
+      <button class="btn-sec" id="btnOrdXlsx" ${list.length ? "" : "disabled"}>엑셀 다운로드</button>
+      <button class="btn-pri" id="btnNewOrd">+ 업무지시</button>
+    </div>
+    <div class="owner-chips">
+      <button data-ow="" class="${!state.oWho ? "on" : ""}">전체 <small>${all.length}</small></button>
+      ${people.map(n => `<button data-ow="${esc(n)}" class="${state.oWho === n ? "on" : ""}">${esc(n)} <small>${all.filter(o => splitNames(o.assignees).includes(n)).length}</small></button>`).join("")}
+    </div>
+    <div class="stats" style="margin-bottom:16px">
+      <div class="card stat"><div><div class="num">${cnt("진행 중")}</div><div class="lbl">진행 중${state.oWho ? ` · ${esc(state.oWho)}` : ""}</div></div></div>
+      <div class="card stat"><div><div class="num">${base.filter(orderLate).length}</div><div class="lbl">기한초과 (진행 중)</div></div></div>
+      <div class="card stat"><div><div class="num">${cnt("완료")}</div><div class="lbl">완료</div></div></div>
+      <div class="card stat"><div><div class="num">${cnt("보류")}</div><div class="lbl">보류</div></div></div>
+    </div>
+    <div class="card"><div class="table-wrap"><table class="ptable">
+      <thead><tr><th>지시일</th><th>담당</th><th style="width:36%">지시 사항</th><th>기한</th><th>상태</th><th class="ctr">완료</th><th>완료일</th><th>결과·메모</th><th></th></tr></thead>
+      <tbody>${list.length ? list.map(o => `<tr>
+        <td class="small nowrap">${ymd(o.order_date)}</td>
+        <td><div class="who-list">${splitNames(o.assignees).map(who).join("") || `<span class="muted">-</span>`}</div></td>
+        <td><div class="pt-name">${hl(o.title)}</div>${o.content ? `<div class="pt-desc">${hl(o.content)}</div>` : ""}</td>
+        <td class="small nowrap">${ymd(o.due)}</td>
+        <td class="nowrap">${pill(O_STATUS_CLS[o.status] || "t-기타", o.status)}${orderLate(o) ? " " + pill("imp", "기한초과") : ""}</td>
+        <td class="ctr"><input type="checkbox" data-odone="${o.id}" ${o.status === "완료" ? "checked" : ""} aria-label="완료"></td>
+        <td class="small nowrap">${ymd(o.done)}</td>
+        <td class="small">${hl(o.result)}</td>
+        <td class="nowrap"><button class="btn-sm" data-oedit="${o.id}">수정</button></td>
+      </tr>`).join("") : `<tr><td colspan="9" class="empty">${all.length ? "조건에 맞는 업무지시가 없습니다." : "아직 기록한 업무지시가 없습니다. ‘+ 업무지시’로 추가하세요."}</td></tr>`}</tbody>
+    </table></div></div>
+    <p class="small muted">※ 이 메뉴는 팀장(관리자)만 보고 쓸 수 있습니다. 담당 팀원을 포함해 다른 팀원에게는 메뉴도 내용도 보이지 않습니다. ‘완료’를 체크하면 완료일이 오늘로 들어갑니다.</p>`;
+
+  el.querySelectorAll("[data-os]").forEach(b => b.onclick = () => { state.oStatus = b.dataset.os; renderOrders(); });
+  el.querySelectorAll("[data-ow]").forEach(b => b.onclick = () => { state.oWho = b.dataset.ow; renderOrders(); });
+  $("#btnNewOrd").onclick = () => openOrder(null);
+  el.querySelectorAll("[data-oedit]").forEach(b => b.onclick = () => openOrder(all.find(o => o.id === Number(b.dataset.oedit))));
+  el.querySelectorAll("[data-odone]").forEach(c => c.onchange = async () => {
+    c.disabled = true;
+    const o = all.find(x => x.id === Number(c.dataset.odone));
+    try {
+      await must(sb.from("hr_orders").update(c.checked ? { status: "완료", done: o.done || state.data.today } : { status: "진행 중", done: null }).eq("id", o.id));
+      await load();
+    } catch (err) { alert(err.message || err); c.checked = !c.checked; c.disabled = false; }
+  });
+  const oq = $("#ordQ");
+  oq.oninput = () => {
+    state.oQuery = oq.value;
+    const pos = oq.selectionStart;
+    renderOrders();
+    const n = $("#ordQ"); n.focus(); n.setSelectionRange(pos, pos);
+  };
+  $("#btnOrdXlsx").onclick = async ev => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      await downloadXlsx(`업무지시_${state.data.today}.xlsx`, "업무지시",
+        ["지시일", "담당", "지시 사항", "세부 내용", "기한", "상태", "완료일", "결과·메모"],
+        list.map(o => [o.order_date, o.assignees, o.title, o.content, o.due || "", o.status, o.done || "", o.result]));
+    } catch (err) { alert(`엑셀 파일을 만들지 못했습니다. (${err.message || err})`); }
+    btn.disabled = false;
+  };
+}
+function openOrder(o) {
+  openForm({
+    title: o ? "업무지시 수정" : "업무지시 기록",
+    data: o || { order_date: state.data.today, status: "진행 중", assignees: state.oWho || "" },
+    fields: [
+      [{ name: "order_date", label: "지시일", type: "date", required: true }, { name: "due", label: "기한", type: "date" }],
+      { name: "assignees", label: "담당 팀원 (여럿 선택 가능)", type: "checks", options: state.data.members.map(m => m.name) },
+      { name: "title", label: "지시 사항", required: true, placeholder: "예: AI 세미나 결의 진행" },
+      { name: "content", label: "세부 내용", type: "textarea", rows: 3 },
+      [{ name: "status", label: "상태", type: "select", options: O_STATUS }, { name: "done", label: "완료일", type: "date", help: "비워 두고 ‘완료’로 저장하면 오늘 날짜" }],
+      { name: "result", label: "결과·메모", type: "textarea", rows: 2 },
+    ],
+    onSave: v => {
+      const row = { order_date: v.order_date, assignees: v.assignees, title: v.title, content: v.content, due: nullIfEmpty(v.due),
+        status: v.status, done: v.status === "완료" ? (v.done || state.data.today) : nullIfEmpty(v.done), result: v.result };
+      return o ? must(sb.from("hr_orders").update(row).eq("id", o.id)) : must(sb.from("hr_orders").insert(row));
+    },
+    onDelete: o && (() => must(sb.from("hr_orders").delete().eq("id", o.id))),
+  });
+}
+
 /* ------------------------------------------------------------ 공용 PC 사용대장 */
 // 일시는 timestamptz로 저장하고, 화면에서는 보는 사람 PC 시간대(한국)로 보여준다.
 function localDT(ts) {
@@ -1811,7 +1923,8 @@ const LOG_KINDS = ["접속", "화면", "추가", "수정", "삭제", "반영"];
 const LOG_FIELD = { title: "제목", name: "이름", status: "상태", kind: "구분", note: "메모", start_date: "시작일", end_date: "종료일",
   body: "내용", important: "중요", progress: "진행", plan: "계획", key: "핵심업무", author: "작성자", reviewed: "팀장 검토",
   memo: "메모", assignee: "검토자", draft: "초안", draft_review: "검토본", qty: "수량", price: "회원가", requester: "요청자",
-  purpose: "용도", start_at: "사용시작", end_at: "사용종료", hidden: "숨김", content: "내용", due: "마감", data: "표 내용" };
+  purpose: "용도", start_at: "사용시작", end_at: "사용종료", hidden: "숨김", content: "내용", due: "마감", data: "표 내용",
+  assignees: "담당", order_date: "지시일", done: "완료일", result: "결과" };
 async function renderAdmLog() {
   const el = $("#page-admlog");
   const f = (state.logFilter ??= { days: 7, who: "", kind: "" });
