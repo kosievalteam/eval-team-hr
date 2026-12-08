@@ -14,7 +14,7 @@ OneDrive 팀서무 폴더의 엑셀(기본 데이터)과 웹 입력(Supabase)을
 | 업무분장표 | - (Supabase `hr_duty`에만 저장) | 시트처럼 직접 입력·엑셀 범위 붙여넣기, 행·열 추가·삭제 (**관리자만**) |
 | 팀주간업무 › 주차별 보기 | - (Supabase에만 저장, 2026-11-03 엑셀에서 1회 이전) | 새 주차 만들기(지난주 계획→이번 주 진행), 업무영역 추가·수정(팀원 누구나), ‘최종’ 주차에서 업무영역별 팀장 검토 체크·전체 검토 완료(관리자), 한글(HWPX) 내려받기(최종: 팀장 검토 완료 후, 초안: 언제든 · 파일 이름 끝 ‘_초안’) |
 | 개인별업무 | - (Supabase에만 저장, 2026-11-03 엑셀에서 1회 이전) | 새 주차 만들기(진행 중 업무 이어받기), 본인 업무 추가·수정. 완료예정일이 그 주 뒤인 업무는 뒤 주차에 자동으로 들어감(`2026-11-17_task_carry.sql`). ‘팀장만 보기’ 업무는 팀장(관리자)·담당자·작성자만 읽음(`2026-11-17_task_hidden.sql`, DB에서 막음) |
-| 업무 요청 | - (Supabase `hr_orders`에만 저장) | 팀장(관리자)만 메뉴가 보이고 읽기·쓰기 가능(담당 팀원도 못 봄, `2026-12-07_work_orders.sql`, DB에서 막음). 요청일·담당(여럿)·요청 사항·기한·상태(진행 중/완료/보류)·결과 기록, 완료 체크, 엑셀 다운로드 |
+| 업무 요청 (사이드바 ‘팀장’ 묶음) | - (Supabase `hr_orders`에만 저장) | 팀장(관리자)만 메뉴가 보이고 읽기·쓰기 가능(담당 팀원도 못 봄, `2026-12-07_work_orders.sql`, DB에서 막음). 요청일·담당(여럿)·요청 사항·기한·상태(진행 중/완료/보류)·결과 기록, 완료 체크, 엑셀 다운로드 |
 | 협의검토 | Supabase 스냅샷 — 진행상태·담당자·접수/검토완료·메모는 **⬆ SIMS 엑셀 반영**(웹에서 SIMS 목록 엑셀 업로드), 초안·검토본·수정본·최종(팀장)은 원드라이브 ①~④ 폴더 첫 업로드일 | SIMS 엑셀 반영(팀원 누구나), 검토자·초안·검토본·메모 입력 |
 | 공지사항 | - (Supabase에만 저장, Slack과 연동하지 않음) | 작성·수정·삭제 (본인 것) |
 | 공용 PC 사용대장 | - (Supabase에만 저장) | 사용시작·사용종료 일시, 사용자, 용도 기록(‘사용 종료’ 버튼), 수정·삭제 (본인 것) |
@@ -162,3 +162,17 @@ OneDrive 팀서무 폴더의 엑셀(기본 데이터)과 웹 입력(Supabase)을
 - `review_watch_dir`: 실시간 감시할 원드라이브 '26년 검토의견서 폴더 / `review_watch_interval`(기본 30초)·`review_watch_settle`(기본 60초)
 - `supabase_url`, `supabase_key`: Supabase 주소와 공개(publishable) 키
 - 엑셀 경로·포트 변경도 여기서
+
+## 팀장 › 업무 요청 Slack 연동
+- 팀장이 Slack에서 팀원에게 보낸(또는 받은) 메시지의 ⋯ 메뉴 → **업무 요청으로 기록** → 담당·요청 사항·세부 내용·기한을 미리 채운 창 → 저장하면 `hr_orders`에 들어가고, 팀장에게 확인 DM이 옵니다.
+  - 담당: 메시지에 적힌 팀원 이름·@멘션, 또는 팀원이 보낸 메시지면 그 사람. 기한: `12/10까지`, `~12.15`, `12월 10일까지` 같은 표현.
+  - 앱이 DM을 따로 읽지 않습니다. 단축키를 누른 그 메시지만 Slack이 보내 줍니다. 담당 팀원에게 따로 알리지 않습니다.
+  - 쓸 수 있는 사람: `hr_onedrive.slack_users`에 Slack ID가 있고 `hr_members.is_admin`인 사람(팀장)만. 다른 사람이 누르면 ‘팀장만 쓸 수 있습니다’ 안내.
+- 처리: Edge Function `slack-request`(JWT 확인 끔, Slack 서명으로 확인). 소스 `supabase/functions/slack-request/index.ts`
+- Slack 앱 설정(한 번, api.slack.com › 앱 — `slack_app_manifest.json` 참고)
+  1. Interactivity & Shortcuts → Interactivity 켜기 → Request URL: `https://shlaohieozqanatatlzf.supabase.co/functions/v1/slack-request`
+  2. Shortcuts → Create New Shortcut → On messages → 이름 `업무 요청으로 기록`, Callback ID `hr_request`
+  3. OAuth & Permissions → Bot Token Scopes에 `commands`가 없으면 추가 → 앱 다시 설치(Reinstall)
+  4. Basic Information → Signing Secret 복사 → Supabase › Edge Functions › Secrets에 `SLACK_SIGNING_SECRET`으로 저장
+- 안 될 때: Supabase › Edge Functions › slack-request › Logs. ‘SLACK_SIGNING_SECRET이 없습니다’ = 4번, `invalid signature` = 비밀값 잘못 복사(앞뒤 공백)
+

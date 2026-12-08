@@ -1494,7 +1494,7 @@ function renderOrders() {
         <td class="nowrap"><button class="btn-sm" data-oedit="${o.id}">수정</button></td>
       </tr>`).join("") : `<tr><td colspan="9" class="empty">${all.length ? "조건에 맞는 업무 요청이 없습니다." : "아직 기록한 업무 요청이 없습니다. ‘+ 업무 요청’으로 추가하세요."}</td></tr>`}</tbody>
     </table></div></div>
-    <p class="small muted">※ 이 메뉴는 팀장(관리자)만 보고 쓸 수 있습니다. 담당 팀원을 포함해 다른 팀원에게는 메뉴도 내용도 보이지 않습니다. ‘완료’를 체크하면 완료일이 오늘로 들어갑니다.</p>`;
+    <p class="small muted">※ 이 메뉴는 팀장(관리자)만 보고 쓸 수 있습니다. 담당 팀원을 포함해 다른 팀원에게는 메뉴도 내용도 보이지 않습니다. ‘완료’를 체크하면 완료일이 오늘로 들어갑니다. Slack에서는 팀원에게 보낸 메시지의 ⋯ 메뉴 → ‘업무 요청으로 기록’으로 바로 저장할 수 있습니다.</p>`;
 
   el.querySelectorAll("[data-os]").forEach(b => b.onclick = () => { state.oStatus = b.dataset.os; renderOrders(); });
   el.querySelectorAll("[data-ow]").forEach(b => b.onclick = () => { state.oWho = b.dataset.ow; renderOrders(); });

@@ -1,22 +1,39 @@
 {
   "display_information": {
     "name": "평가팀 HR앱",
-    "description": "원드라이브 '26년 검토의견서 폴더에 새 파일이 올라오면 분야 담당자에게 알립니다."
+    "description": "원드라이브 검토의견서 새 파일 알림, 팀장 업무 요청 기록(메시지 ⋯ → 업무 요청으로 기록)."
   },
   "features": {
     "bot_user": {
       "display_name": "평가팀 HR앱",
       "always_online": false
-    }
+    },
+    "shortcuts": [
+      {
+        "name": "업무 요청으로 기록",
+        "type": "message",
+        "callback_id": "hr_request",
+        "description": "이 메시지를 HR앱 팀장 › 업무 요청에 기록"
+      }
+    ]
   },
   "oauth_config": {
     "scopes": {
-      "bot": ["chat:write", "im:write", "users:read"]
+      "bot": [
+        "chat:write",
+        "im:write",
+        "users:read",
+        "commands"
+      ]
     }
   },
   "settings": {
     "org_deploy_enabled": false,
     "socket_mode_enabled": false,
-    "token_rotation_enabled": false
+    "token_rotation_enabled": false,
+    "interactivity": {
+      "is_enabled": true,
+      "request_url": "https://shlaohieozqanatatlzf.supabase.co/functions/v1/slack-request"
+    }
   }
 }
