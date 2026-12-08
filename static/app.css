@@ -575,3 +575,8 @@ td.ctr, th.ctr { text-align: center; }
 
 /* 업무지시: 담당 여럿 */
 .who-list { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+
+/* 개인별업무 결과물 파일 (팀장·담당자만) */
+.tf-box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; }
+.tf-dl { font-size: 12px; }
+.tf-btn { font-size: 11px; padding: 2px 8px; }

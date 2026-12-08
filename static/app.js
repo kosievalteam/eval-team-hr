@@ -230,7 +230,7 @@ async function fetchBase() {
 }
 
 async function fetchWeb() {
-  const [notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders] = await Promise.all([
+  const [notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders, taskFiles] = await Promise.all([
     must(sb.from("hr_notices").select("*")),
     must(sb.from("hr_pc_log").select("*")),
     must(sb.from("hr_leave").select("*")),
@@ -243,8 +243,9 @@ async function fetchWeb() {
     must(sb.from("hr_supply").select("*")),
     must(sb.from("hr_minutes").select("*")),
     state.user?.admin ? must(sb.from("hr_orders").select("*")) : [],  // 업무 요청은 팀장(관리자)만(DB 규칙)
+    must(sb.from("hr_task_files").select("*").order("id")),  // 개인별업무 결과물 파일: 팀장·담당자 것만 읽힘(DB 규칙)
   ]);
-  return { notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders };
+  return { notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders, taskFiles };
 }
 
 function merge(d, web) {
@@ -255,6 +256,8 @@ function merge(d, web) {
   d.supply = web.supply;
   d.minutes = web.minutes;
   d.orders = web.orders;
+  d.taskFiles = {};  // 원래 업무 id(coalesce(origin_id, id)) → 파일들
+  web.taskFiles.forEach(f => (d.taskFiles[f.task_root] ||= []).push(f));
   d.duty = web.duty[0] || null;
   d.events = web.events;  // 평가팀 주요 일정
 
@@ -290,7 +293,7 @@ function merge(d, web) {
     const w = pBySheet[r.sheet];
     if (w) w.tasks.push({ owner: r.owner, name: r.name, content: r.content, priority: r.priority, status: r.status,
       start: r.start_date || "", due: r.due || "", done: r.done || "", result: r.result, memo: r.memo,
-      wid: r.id, created_by: r.created_by, hidden: !!r.hidden });
+      wid: r.id, root: r.origin_id || r.id, created_by: r.created_by, hidden: !!r.hidden });
   });
 
   const ov = Object.fromEntries(web.review.map(r => [r.no, r]));
@@ -1335,7 +1338,7 @@ function personalView() {
         <td class="nowrap">${pill(P_STATUS_CLS[t.status] || "t-기타", t.status)}${isOverdue(t) ? " " + pill("imp", "기한초과") : ""}</td>
         <td class="small nowrap">${t.start || t.due ? `${t.start ? fmtDate(t.start) : ""} ~ ${t.due ? fmtDate(t.due) : ""}` : "-"}</td>
         <td class="small nowrap">${t.done ? fmtDate(t.done) : "-"}</td>
-        <td class="small">${hl(t.result)}${t.result && t.memo ? "<br>" : ""}${t.memo ? `<span class="muted">${hl(t.memo)}</span>` : ""}</td>
+        <td class="small">${hl(t.result)}${t.result && t.memo ? "<br>" : ""}${t.memo ? `<span class="muted">${hl(t.memo)}</span>` : ""}${taskFilesCell(t)}</td>
       </tr>`).join("")}</tbody>
     </table></div>`;
 
@@ -1386,7 +1389,7 @@ function personalView() {
       <div class="card stat"><div><div class="num">${base.filter(isOverdue).length}</div><div class="lbl">기한초과 (완료예정일 경과)</div></div></div>
     </div>
     ${main}
-    <p class="small muted">※ 본인 업무는 ‘수정’으로 고칠 수 있습니다(관리자는 모든 업무). 새 주차를 만들면 이전 주의 진행 중인 업무를 이어받을 수 있습니다. 완료예정일이 그 주 뒤인 업무는 다음 주차에 자동으로 들어갑니다(뒤 주차가 이미 있으면 바로, 없으면 새 주차를 만들 때). ‘팀장만 보기’로 표시한 업무는 팀장과 담당자에게만 보입니다.</p>`;
+    <p class="small muted">※ 본인 업무는 ‘수정’으로 고칠 수 있습니다(관리자는 모든 업무). 새 주차를 만들면 이전 주의 진행 중인 업무를 이어받을 수 있습니다. 완료예정일이 그 주 뒤인 업무는 다음 주차에 자동으로 들어갑니다(뒤 주차가 이미 있으면 바로, 없으면 새 주차를 만들 때). ‘팀장만 보기’로 표시한 업무는 팀장과 담당자에게만 보입니다. 결과물 파일(‘파일’ 버튼)은 팀장과 그 업무의 담당자만 보고 올릴 수 있습니다.</p>`;
 }
 
 function bindPersonal(el) {
@@ -1400,6 +1403,10 @@ function bindPersonal(el) {
   el.querySelectorAll("[data-po]").forEach(b => b.onclick = () => { state.pOwner = b.dataset.po; renderPersonal(); });
   const weeks = pWeeks();
   $("#btnNewTask").onclick = () => openTask(state.pWeek === "all" ? weeks[0] : weeks[state.pWeek], null);
+  el.querySelectorAll("[data-tfile]").forEach(b => b.onclick = () =>
+    downloadTaskFile(Object.values(state.data.taskFiles).flat().find(f => f.id === Number(b.dataset.tfile)), b));
+  el.querySelectorAll("[data-tfiles]").forEach(b => b.onclick = () =>
+    openTaskFiles(weeks.flatMap(w => w.tasks).find(t => t.wid === Number(b.dataset.tfiles))));
   el.querySelectorAll("[data-tedit]").forEach(b => b.onclick = () => {
     const id = Number(b.dataset.tedit);
     const w = weeks.find(x => x.tasks.some(t => t.wid === id));
@@ -1435,7 +1442,17 @@ function openTask(w, t) {
         hidden: !!v.hidden };
       return t ? must(sb.from("hr_tasks").update(row).eq("id", t.wid)) : must(sb.from("hr_tasks").insert({ ...row, sheet: w.sheet }));
     },
-    onDelete: t && (() => must(sb.from("hr_tasks").delete().eq("id", t.wid))),
+    onDelete: t && (async () => {
+      // 이 업무의 마지막 주차를 지울 때만 결과물 파일도 지운다(파일은 다른 주차로 이어진 같은 업무와 함께 쓴다).
+      // 업무를 먼저 지우면 담당자 권한 확인이 안 되므로 파일부터 지운다.
+      const files = state.data.taskFiles[t.root] || [];
+      const others = state.data.personal.some(x => x.tasks.some(y => y.root === t.root && y.wid !== t.wid));
+      if (files.length && !others) {
+        await sb.storage.from(TASK_BUCKET).remove(files.map(f => f.path));
+        await must(sb.from("hr_task_files").delete().in("id", files.map(f => f.id)));
+      }
+      return must(sb.from("hr_tasks").delete().eq("id", t.wid));
+    }),
   });
 }
 
@@ -1544,6 +1561,62 @@ function openOrder(o) {
       return o ? must(sb.from("hr_orders").update(row).eq("id", o.id)) : must(sb.from("hr_orders").insert(row));
     },
     onDelete: o && (() => must(sb.from("hr_orders").delete().eq("id", o.id))),
+  });
+}
+
+/* ------------------------------------------------------------ 개인별업무 결과물 파일 */
+// 비공개 저장소 hr-task-files에 '<원래 업무 id>/<무작위 id>.<확장자>'로 두고, 목록은 hr_task_files.
+// 보기·올리기·지우기는 팀장(관리자)과 그 업무의 담당자만(DB 규칙). 다른 팀원에게는 버튼도 파일 이름도 보이지 않는다.
+const TASK_BUCKET = "hr-task-files", TASK_FILE_MAX = 30 * 1024 * 1024;
+const canTaskFiles = t => !!state.user && (state.user.admin || t.owner === state.user.name);
+function taskFilesCell(t) {
+  if (!canTaskFiles(t)) return "";
+  const files = state.data.taskFiles[t.root] || [];
+  return `<div class="tf-box">${files.map(f =>
+    `<button type="button" class="link att-dl tf-dl" data-tfile="${f.id}" title="${esc(`${fileSize(f.size)} · ${f.uploader || ""} 올림`)}">${ICON.clip}${esc(f.name)}</button>`).join("")}
+    <button type="button" class="btn-sm tf-btn" data-tfiles="${t.wid}" title="결과물 파일 — 팀장과 담당자만 봅니다">${files.length ? "파일 관리" : "+ 파일"}</button></div>`;
+}
+async function downloadTaskFile(f, btn) {
+  if (!f) return;
+  btn.disabled = true;
+  try {
+    const { data, error } = await sb.storage.from(TASK_BUCKET).createSignedUrl(f.path, 60, { download: f.name });
+    if (error) throw new Error(error.message);
+    const a = document.createElement("a"); a.href = data.signedUrl; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove();
+  } catch (err) { alert(`파일을 내려받지 못했습니다. (${err.message || err})`); }
+  btn.disabled = false;
+}
+function openTaskFiles(t) {
+  if (!t) return;
+  const files = state.data.taskFiles[t.root] || [];
+  openForm({
+    title: `결과물 파일 · ${t.name || "(업무명 없음)"}`,
+    fields: [
+      { type: "note", help: `팀장과 담당자(${t.owner})만 보고 내려받을 수 있습니다. 다음 주차로 이어진 같은 업무에도 함께 보입니다.` },
+      ...(files.length ? [{ name: "keep", label: "올린 파일 (체크를 풀면 저장할 때 삭제)", type: "checks",
+        options: files.map(f => [String(f.id), `${f.name} (${fileSize(f.size)} · ${f.uploader || ""})`]), value: files.map(f => String(f.id)).join(", ") }] : []),
+      { name: "newfiles", label: "파일 올리기", type: "file", help: "여러 개를 한 번에 고를 수 있습니다. 파일 하나는 30MB까지." },
+    ],
+    onSave: async v => {
+      const add = v.newfiles || [];
+      const big = add.find(f => f.size > TASK_FILE_MAX);
+      if (big) throw new Error(`‘${big.name}’은(는) 30MB를 넘습니다. 원드라이브에 올리고 결과 칸에 링크를 적어 주세요.`);
+      const keep = new Set(splitNames(v.keep));
+      const gone = files.filter(f => !keep.has(String(f.id)));
+      for (const file of add) {
+        const ext = (file.name.match(/\.([A-Za-z0-9]{1,8})$/) || [])[1];
+        const path = `${t.root}/${crypto.randomUUID()}${ext ? "." + ext.toLowerCase() : ""}`;
+        const { error } = await sb.storage.from(TASK_BUCKET).upload(path, file, { contentType: file.type || "application/octet-stream" });
+        if (error) throw new Error(`‘${file.name}’을(를) 올리지 못했습니다. (${error.message})`);
+        try {
+          await must(sb.from("hr_task_files").insert({ task_root: t.root, path, name: file.name, size: file.size, uploader: state.user.name }));
+        } catch (err) { await sb.storage.from(TASK_BUCKET).remove([path]); throw err; }
+      }
+      if (gone.length) {
+        await sb.storage.from(TASK_BUCKET).remove(gone.map(f => f.path));
+        await must(sb.from("hr_task_files").delete().in("id", gone.map(f => f.id)));
+      }
+    },
   });
 }
 
@@ -1923,7 +1996,7 @@ const LOG_KINDS = ["접속", "화면", "추가", "수정", "삭제", "반영"];
 const LOG_FIELD = { title: "제목", name: "이름", status: "상태", kind: "구분", note: "메모", start_date: "시작일", end_date: "종료일",
   body: "내용", important: "중요", progress: "진행", plan: "계획", key: "핵심업무", author: "작성자", reviewed: "팀장 검토",
   memo: "메모", assignee: "검토자", draft: "초안", draft_review: "검토본", qty: "수량", price: "회원가", requester: "요청자",
-  purpose: "용도", start_at: "사용시작", end_at: "사용종료", hidden: "숨김", content: "내용", due: "마감", data: "표 내용",
+  purpose: "용도", start_at: "사용시작", end_at: "사용종료", hidden: "숨김", content: "내용", due: "마감", data: "표 내용", size: "크기", uploader: "올린 사람",
   assignees: "담당", order_date: "요청일", done: "완료일", result: "결과" };
 async function renderAdmLog() {
   const el = $("#page-admlog");
