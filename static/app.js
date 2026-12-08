@@ -1422,6 +1422,9 @@ function bindPersonal(el) {
 }
 
 function openTask(w, t) {
+  // 결과물 파일 칸: 팀장, 또는 본인 업무(새 업무는 본인 이름으로 만드는 경우)
+  const fileOk = state.user.admin || (t ? t.owner === state.user.name : true);
+  const files = t ? state.data.taskFiles[t.root] || [] : [];
   openForm({
     title: `${t ? "업무 수정" : "업무 추가"} · ${weekLabel(w)}`,
     data: t ? { ...t, priority: String(t.priority) } : { status: "진행 중", priority: "2", start: state.data.today },
@@ -1433,14 +1436,18 @@ function openTask(w, t) {
        { name: "start", label: "시작일", type: "date" }],
       [{ name: "due", label: "완료예정일", type: "date", help: "이번 주 뒤로 잡으면 다음 주차에도 자동으로 들어갑니다" }, { name: "done", label: "완료일", type: "date" }],
       { name: "result", label: "결과", type: "textarea", rows: 2 },
+      ...(fileOk ? taskFileFields(files, t?.owner) : []),
       { name: "memo", label: "메모" },
       { name: "hidden", label: "팀장만 보기 — 다른 팀원에게는 이 업무를 숨깁니다(팀장과 담당자만 봄)", type: "checkbox" },
     ],
-    onSave: v => {
+    onSave: async v => {
       const row = { owner: v.owner, status: v.status, name: v.name, content: v.content, priority: Number(v.priority),
         start_date: nullIfEmpty(v.start), due: nullIfEmpty(v.due), done: nullIfEmpty(v.done), result: v.result, memo: v.memo,
         hidden: !!v.hidden };
-      return t ? must(sb.from("hr_tasks").update(row).eq("id", t.wid)) : must(sb.from("hr_tasks").insert({ ...row, sheet: w.sheet }));
+      if (fileOk) checkTaskFiles(v.newfiles);  // 너무 큰 파일은 업무를 저장하기 전에 막는다
+      const root = t ? (await must(sb.from("hr_tasks").update(row).eq("id", t.wid)), t.root)
+        : (await must(sb.from("hr_tasks").insert({ ...row, sheet: w.sheet }).select("id").single())).id;
+      if (fileOk && ((v.newfiles || []).length || files.length)) await saveTaskFiles(root, files, v.keep, v.newfiles);
     },
     onDelete: t && (async () => {
       // 이 업무의 마지막 주차를 지울 때만 결과물 파일도 지운다(파일은 다른 주차로 이어진 같은 업무와 함께 쓴다).
@@ -1574,7 +1581,7 @@ function taskFilesCell(t) {
   const files = state.data.taskFiles[t.root] || [];
   return `<div class="tf-box">${files.map(f =>
     `<button type="button" class="link att-dl tf-dl" data-tfile="${f.id}" title="${esc(`${fileSize(f.size)} · ${f.uploader || ""} 올림`)}">${ICON.clip}${esc(f.name)}</button>`).join("")}
-    <button type="button" class="btn-sm tf-btn" data-tfiles="${t.wid}" title="결과물 파일 — 팀장과 담당자만 봅니다">${files.length ? "파일 관리" : "+ 파일"}</button></div>`;
+    <button type="button" class="btn-sm tf-btn" data-tfiles="${t.wid}" title="결과물 파일 — 팀장과 담당자만 봅니다">${ICON.clip}${files.length ? " 파일 관리" : " 파일 첨부"}</button></div>`;
 }
 async function downloadTaskFile(f, btn) {
   if (!f) return;
@@ -1591,33 +1598,39 @@ function openTaskFiles(t) {
   const files = state.data.taskFiles[t.root] || [];
   openForm({
     title: `결과물 파일 · ${t.name || "(업무명 없음)"}`,
-    fields: [
-      { type: "note", help: `팀장과 담당자(${t.owner})만 보고 내려받을 수 있습니다. 다음 주차로 이어진 같은 업무에도 함께 보입니다.` },
-      ...(files.length ? [{ name: "keep", label: "올린 파일 (체크를 풀면 저장할 때 삭제)", type: "checks",
-        options: files.map(f => [String(f.id), `${f.name} (${fileSize(f.size)} · ${f.uploader || ""})`]), value: files.map(f => String(f.id)).join(", ") }] : []),
-      { name: "newfiles", label: "파일 올리기", type: "file", help: "여러 개를 한 번에 고를 수 있습니다. 파일 하나는 30MB까지." },
-    ],
-    onSave: async v => {
-      const add = v.newfiles || [];
-      const big = add.find(f => f.size > TASK_FILE_MAX);
-      if (big) throw new Error(`‘${big.name}’은(는) 30MB를 넘습니다. 원드라이브에 올리고 결과 칸에 링크를 적어 주세요.`);
-      const keep = new Set(splitNames(v.keep));
-      const gone = files.filter(f => !keep.has(String(f.id)));
-      for (const file of add) {
-        const ext = (file.name.match(/\.([A-Za-z0-9]{1,8})$/) || [])[1];
-        const path = `${t.root}/${crypto.randomUUID()}${ext ? "." + ext.toLowerCase() : ""}`;
-        const { error } = await sb.storage.from(TASK_BUCKET).upload(path, file, { contentType: file.type || "application/octet-stream" });
-        if (error) throw new Error(`‘${file.name}’을(를) 올리지 못했습니다. (${error.message})`);
-        try {
-          await must(sb.from("hr_task_files").insert({ task_root: t.root, path, name: file.name, size: file.size, uploader: state.user.name }));
-        } catch (err) { await sb.storage.from(TASK_BUCKET).remove([path]); throw err; }
-      }
-      if (gone.length) {
-        await sb.storage.from(TASK_BUCKET).remove(gone.map(f => f.path));
-        await must(sb.from("hr_task_files").delete().in("id", gone.map(f => f.id)));
-      }
-    },
+    fields: taskFileFields(files, t.owner),
+    onSave: v => { checkTaskFiles(v.newfiles); return saveTaskFiles(t.root, files, v.keep, v.newfiles); },
   });
+}
+// 업무 추가·수정 창과 파일 창이 같이 쓰는 입력 칸
+function taskFileFields(files, ownerName) {
+  return [
+    { type: "note", help: `결과물 파일 — 팀장과 담당자${ownerName ? `(${ownerName})` : ""}만 보고 내려받을 수 있습니다. 다음 주차로 이어진 같은 업무에도 함께 보입니다.` },
+    ...(files.length ? [{ name: "keep", label: "올린 파일 (체크를 풀면 저장할 때 삭제)", type: "checks",
+      options: files.map(f => [String(f.id), `${f.name} (${fileSize(f.size)} · ${f.uploader || ""})`]), value: files.map(f => String(f.id)).join(", ") }] : []),
+    { name: "newfiles", label: "결과물 파일 올리기", type: "file", help: "여러 개를 한 번에 고를 수 있습니다. 파일 하나는 30MB까지." },
+  ];
+}
+function checkTaskFiles(add) {
+  const big = (add || []).find(f => f.size > TASK_FILE_MAX);
+  if (big) throw new Error(`‘${big.name}’은(는) 30MB를 넘습니다. 원드라이브에 올리고 결과 칸에 링크를 적어 주세요.`);
+}
+async function saveTaskFiles(root, files, keepVal, add) {
+  const keep = new Set(splitNames(keepVal));
+  const gone = files.filter(f => !keep.has(String(f.id)));
+  for (const file of add || []) {
+    const ext = (file.name.match(/\.([A-Za-z0-9]{1,8})$/) || [])[1];
+    const path = `${root}/${crypto.randomUUID()}${ext ? "." + ext.toLowerCase() : ""}`;
+    const { error } = await sb.storage.from(TASK_BUCKET).upload(path, file, { contentType: file.type || "application/octet-stream" });
+    if (error) throw new Error(`‘${file.name}’을(를) 올리지 못했습니다. (${error.message})`);
+    try {
+      await must(sb.from("hr_task_files").insert({ task_root: root, path, name: file.name, size: file.size, uploader: state.user.name }));
+    } catch (err) { await sb.storage.from(TASK_BUCKET).remove([path]); throw err; }
+  }
+  if (gone.length) {
+    await sb.storage.from(TASK_BUCKET).remove(gone.map(f => f.path));
+    await must(sb.from("hr_task_files").delete().in("id", gone.map(f => f.id)));
+  }
 }
 
 /* ------------------------------------------------------------ 공용 PC 사용대장 */
