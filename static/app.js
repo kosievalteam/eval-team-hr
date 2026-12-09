@@ -18,7 +18,7 @@ const state = {
   rvFilter: { kind: "", field: "", who: "", stage: "_open", q: "", sort: ["accepted", -1] },
 };
 
-const PAGES = { dashboard: "대시보드", notices: "공지사항", events: "팀 일정", tasks: "팀주간업무", personal: "개인별업무", orders: "업무 요청", reviews: "협의검토", duty: "업무분장", minutes: "회의록", pclog: "공용 PC 사용대장", supply: "사무용품 신청대장", admlog: "사용 로그", leave: "복무관리" };
+const PAGES = { dashboard: "대시보드", notices: "공지사항", events: "팀 일정", tasks: "팀주간업무", personal: "개인별업무", orders: "업무 요청", reviews: "협의검토", duty: "업무분장", minutes: "회의록", ideas: "아이디어 인벤토리", pclog: "공용 PC 사용대장", supply: "사무용품 신청대장", admlog: "사용 로그", leave: "복무관리" };
 const LEAVE_CATS = ["연차", "오전반차", "오후반차", "공가"];
 const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 const $ = (s, el = document) => el.querySelector(s);
@@ -230,7 +230,7 @@ async function fetchBase() {
 }
 
 async function fetchWeb() {
-  const [notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders, taskFiles] = await Promise.all([
+  const [notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders, taskFiles, ideas, ideaLikes, ideaComments] = await Promise.all([
     must(sb.from("hr_notices").select("*")),
     must(sb.from("hr_pc_log").select("*")),
     must(sb.from("hr_leave").select("*")),
@@ -244,8 +244,11 @@ async function fetchWeb() {
     must(sb.from("hr_minutes").select("*")),
     state.user?.admin ? must(sb.from("hr_orders").select("*")) : [],  // 업무 요청은 팀장(관리자)만(DB 규칙)
     must(sb.from("hr_task_files").select("*").order("id")),  // 개인별업무 결과물 파일: 팀장·담당자 것만 읽힘(DB 규칙)
+    must(sb.from("hr_ideas").select("*")),
+    must(sb.from("hr_idea_likes").select("idea_id,email,name")),
+    must(sb.from("hr_idea_comments").select("*").order("id")),
   ]);
-  return { notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders, taskFiles };
+  return { notices, pclog, leave, weeks, weekly, tasks, review, duty, events, supply, minutes, orders, taskFiles, ideas, ideaLikes, ideaComments };
 }
 
 function merge(d, web) {
@@ -256,6 +259,9 @@ function merge(d, web) {
   d.supply = web.supply;
   d.minutes = web.minutes;
   d.orders = web.orders;
+  d.ideas = web.ideas;
+  d.ideaLikes = web.ideaLikes;
+  d.ideaComments = web.ideaComments;
   d.taskFiles = {};  // 원래 업무 id(coalesce(origin_id, id)) → 파일들
   web.taskFiles.forEach(f => (d.taskFiles[f.task_root] ||= []).push(f));
   d.duty = web.duty[0] || null;
@@ -586,7 +592,7 @@ function render() {
   if (state.page === "orders" && !state.user?.admin) state.page = "dashboard";     // 업무 요청은 팀장(관리자)만
   Object.keys(PAGES).forEach(p => ($("#page-" + p).hidden = p !== state.page));
   $("#pageTitle").textContent = PAGES[state.page];
-  ({ dashboard: renderDashboard, notices: renderNotices, events: renderEvents, duty: renderDuty, tasks: renderTasks, personal: renderPersonal, orders: renderOrders, reviews: renderReviews, pclog: renderPcLog, supply: renderSupply, minutes: renderMinutes, admlog: renderAdmLog, leave: renderLeave })[state.page]();
+  ({ dashboard: renderDashboard, notices: renderNotices, events: renderEvents, duty: renderDuty, tasks: renderTasks, personal: renderPersonal, orders: renderOrders, reviews: renderReviews, pclog: renderPcLog, supply: renderSupply, minutes: renderMinutes, ideas: renderIdeas, admlog: renderAdmLog, leave: renderLeave })[state.page]();
 }
 
 /* ------------------------------------------------------------ dashboard */
@@ -1633,6 +1639,128 @@ async function saveTaskFiles(root, files, keepVal, add) {
   }
 }
 
+/* ------------------------------------------------------------ 업무 › 아이디어 인벤토리 */
+// 팀원 누구나 아이디어를 올리고 공감·의견을 단다. 수정·삭제는 작성자·관리자.
+// 진행 상태와 팀장 의견은 관리자(팀장)만 바꾼다(DB 트리거 hr_ideas_guard가 막음).
+const IDEA_STATUS = ["제안", "검토 중", "채택", "보류", "완료"];
+const IDEA_STATUS_CLS = { "제안": "ps-wait", "검토 중": "ps-run", "채택": "ps-done", "보류": "s-완료", "완료": "s-최종" };
+const IDEA_AREAS = ["성과평가", "사전협의", "현황조사", "만족도조사", "공통·기타"];
+const kstDay = ts => iso(new Date(ts));
+function renderIdeas() {
+  const el = $("#page-ideas");
+  const f = (state.ideaFilter ??= { status: "", area: "", q: "", sort: "new" });
+  state.ideaOpen ??= new Set();
+  const likes = {}, cmts = {};
+  state.data.ideaLikes.forEach(l => (likes[l.idea_id] ||= []).push(l));
+  state.data.ideaComments.forEach(c => (cmts[c.idea_id] ||= []).push(c));
+  const q = f.q.trim().toLowerCase();
+  const inArea = state.data.ideas.filter(i => !f.area || i.area === f.area);
+  const list = inArea.filter(i => (!f.status || i.status === f.status) &&
+    (!q || [i.title, i.body, i.author, i.lead_note, ...(cmts[i.id] || []).map(c => c.body)].join("\n").toLowerCase().includes(q)))
+    .sort((a, b) => (f.sort === "like" ? (likes[b.id] || []).length - (likes[a.id] || []).length : 0) || b.created_at.localeCompare(a.created_at));
+  const hl = s => {
+    let h = esc(s);
+    if (q) h = h.replace(new RegExp(esc(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), m => `<mark>${m}</mark>`);
+    return h;
+  };
+  const cnt = s => inArea.filter(i => i.status === s).length;
+  const me = state.user.email;
+  const card = i => {
+    const lk = likes[i.id] || [], cs = cmts[i.id] || [];
+    const mine = lk.some(l => l.email.toLowerCase() === me);
+    const open = state.ideaOpen.has(i.id);
+    return `<div class="card idea-card ${areaCls(i.area)}">
+      <div class="idea-head">
+        ${i.area ? `<span class="idea-area">${esc(i.area)}</span>` : ""}${pill(IDEA_STATUS_CLS[i.status] || "ps-wait", i.status || "제안")}
+        <h3>${hl(i.title)}</h3>
+        ${canEdit(i) ? `<button class="btn-sm" data-iedit="${i.id}">수정</button>` : ""}
+      </div>
+      <div class="idea-meta">${avatar(i.author)} ${esc(i.author)} · ${fmtDate(kstDay(i.created_at))}</div>
+      ${i.body ? `<div class="idea-body">${hl(i.body)}</div>` : ""}
+      ${i.lead_note ? `<div class="idea-lead"><b>팀장 의견</b> ${hl(i.lead_note)}</div>` : ""}
+      <div class="idea-foot">
+        <button class="idea-like ${mine ? "on" : ""}" data-ilike="${i.id}" title="${esc(lk.map(l => l.name).filter(Boolean).join(", ") || "공감하기")}">${mine ? "♥" : "♡"} 공감 ${lk.length}</button>
+        <button class="idea-cbtn ${open ? "on" : ""}" data-icmt="${i.id}">💬 의견 ${cs.length}</button>
+      </div>
+      ${open ? `<div class="idea-cmts">
+        ${cs.map(c => `<div class="idea-c"><div class="idea-cm">${avatar(c.author)} <b>${esc(c.author)}</b> <span class="muted">${fmtDT(c.created_at)}</span>
+          ${canEdit(c) ? `<button class="link-btn small" data-icdel="${c.id}">삭제</button>` : ""}</div><div class="idea-cb">${hl(c.body)}</div></div>`).join("")}
+        <form class="idea-cform" data-icform="${i.id}"><textarea name="body" rows="2" placeholder="의견을 남겨 주세요" required></textarea><button class="btn-sm">등록</button></form>
+      </div>` : ""}
+    </div>`;
+  };
+  el.innerHTML = `
+    <div class="toolbar">
+      <div class="seg">${["", ...IDEA_STATUS].map(s => `<button data-ist="${s}" class="${f.status === s ? "on" : ""}">${s || "전체"} ${s ? cnt(s) : inArea.length}</button>`).join("")}</div>
+      <select id="ideaArea"><option value="">전체 영역</option>${IDEA_AREAS.map(a => `<option ${f.area === a ? "selected" : ""}>${a}</option>`).join("")}</select>
+      <div class="seg"><button data-isort="new" class="${f.sort === "new" ? "on" : ""}">최신순</button><button data-isort="like" class="${f.sort === "like" ? "on" : ""}">공감순</button></div>
+      <input id="ideaQ" placeholder="검색 (제목·내용·의견)" value="${esc(f.q)}" style="margin-left:auto;min-width:200px">
+      <button class="btn-pri" id="btnNewIdea">+ 아이디어</button>
+    </div>
+    ${list.length ? `<div class="idea-list">${list.map(card).join("")}</div>`
+      : `<div class="card empty">${state.data.ideas.length ? "조건에 맞는 아이디어가 없습니다." : "아직 올라온 아이디어가 없습니다. ‘+ 아이디어’로 첫 아이디어를 올려 주세요."}</div>`}
+    <p class="small muted">※ 팀원 누구나 아이디어를 올리고 공감·의견을 남길 수 있습니다. 수정·삭제는 작성자(관리자는 모두), 진행 상태(제안 → 검토 중 → 채택·보류 → 완료)와 팀장 의견은 팀장이 정합니다.</p>`;
+
+  el.querySelectorAll("[data-ist]").forEach(b => b.onclick = () => { f.status = b.dataset.ist; renderIdeas(); });
+  el.querySelectorAll("[data-isort]").forEach(b => b.onclick = () => { f.sort = b.dataset.isort; renderIdeas(); });
+  $("#ideaArea").onchange = ev => { f.area = ev.target.value; renderIdeas(); };
+  const iq = $("#ideaQ");
+  iq.oninput = () => { f.q = iq.value; const pos = iq.selectionStart; renderIdeas(); const n = $("#ideaQ"); n.focus(); n.setSelectionRange(pos, pos); };
+  $("#btnNewIdea").onclick = () => openIdea(null);
+  el.querySelectorAll("[data-iedit]").forEach(b => b.onclick = () => openIdea(state.data.ideas.find(i => i.id === Number(b.dataset.iedit))));
+  el.querySelectorAll("[data-icmt]").forEach(b => b.onclick = () => {
+    const id = Number(b.dataset.icmt);
+    state.ideaOpen.has(id) ? state.ideaOpen.delete(id) : state.ideaOpen.add(id);
+    renderIdeas();
+    if (state.ideaOpen.has(id)) el.querySelector(`[data-icform="${id}"] textarea`)?.focus();
+  });
+  el.querySelectorAll("[data-ilike]").forEach(b => b.onclick = async () => {
+    const id = Number(b.dataset.ilike);
+    const mine = state.data.ideaLikes.some(l => l.idea_id === id && l.email.toLowerCase() === me);
+    b.disabled = true;
+    try {
+      await must(mine ? sb.from("hr_idea_likes").delete().eq("idea_id", id).eq("email", me)
+        : sb.from("hr_idea_likes").insert({ idea_id: id, name: state.user.name }));
+      await load();
+    } catch (err) { alert(err.message || err); b.disabled = false; }
+  });
+  el.querySelectorAll("[data-icform]").forEach(fm => fm.onsubmit = async ev => {
+    ev.preventDefault();
+    const body = fm.elements.body.value.trim();
+    if (!body) return;
+    fm.querySelector("button").disabled = true;
+    try {
+      await must(sb.from("hr_idea_comments").insert({ idea_id: Number(fm.dataset.icform), author: state.user.name, body }));
+      await load();
+    } catch (err) { alert(err.message || err); fm.querySelector("button").disabled = false; }
+  });
+  el.querySelectorAll("[data-icdel]").forEach(b => b.onclick = async () => {
+    if (!confirm("이 의견을 삭제할까요?")) return;
+    try { await must(sb.from("hr_idea_comments").delete().eq("id", Number(b.dataset.icdel))); await load(); }
+    catch (err) { alert(err.message || err); }
+  });
+}
+function openIdea(i) {
+  const admin = state.user.admin;
+  openForm({
+    title: i ? "아이디어 수정" : "아이디어 올리기",
+    data: i || { author: state.user.name, status: "제안" },
+    fields: [
+      { name: "title", label: "아이디어", required: true, placeholder: "예: 사전협의 검토의견서 표준 문구집 만들기" },
+      [{ name: "area", label: "업무영역", type: "select", options: [["", "선택 안 함"], ...IDEA_AREAS] }, whoField("author", "제안자", i?.author)],
+      { name: "body", label: "내용", type: "textarea", rows: 6, placeholder: "배경·하려는 것·기대 효과 등을 자유롭게 적어 주세요" },
+      ...(admin ? [{ name: "status", label: "진행 상태 (팀장)", type: "select", options: IDEA_STATUS },
+                   { name: "lead_note", label: "팀장 의견", type: "textarea", rows: 2 }]
+        : [{ type: "note", help: "진행 상태(제안 → 검토 중 → 채택·보류 → 완료)와 팀장 의견은 팀장이 정합니다." }]),
+    ],
+    onSave: v => {
+      const row = { title: v.title, area: v.area, author: v.author, body: v.body, ...(admin ? { status: v.status, lead_note: v.lead_note } : {}) };
+      return i ? must(sb.from("hr_ideas").update(row).eq("id", i.id)) : must(sb.from("hr_ideas").insert(row));
+    },
+    onDelete: i && canEdit(i) && (() => must(sb.from("hr_ideas").delete().eq("id", i.id))),
+  });
+}
+
 /* ------------------------------------------------------------ 공용 PC 사용대장 */
 // 일시는 timestamptz로 저장하고, 화면에서는 보는 사람 PC 시간대(한국)로 보여준다.
 function localDT(ts) {
@@ -2009,7 +2137,7 @@ const LOG_KINDS = ["접속", "화면", "추가", "수정", "삭제", "반영"];
 const LOG_FIELD = { title: "제목", name: "이름", status: "상태", kind: "구분", note: "메모", start_date: "시작일", end_date: "종료일",
   body: "내용", important: "중요", progress: "진행", plan: "계획", key: "핵심업무", author: "작성자", reviewed: "팀장 검토",
   memo: "메모", assignee: "검토자", draft: "초안", draft_review: "검토본", qty: "수량", price: "회원가", requester: "요청자",
-  purpose: "용도", start_at: "사용시작", end_at: "사용종료", hidden: "숨김", content: "내용", due: "마감", data: "표 내용", size: "크기", uploader: "올린 사람",
+  purpose: "용도", start_at: "사용시작", end_at: "사용종료", hidden: "숨김", content: "내용", due: "마감", data: "표 내용", lead_note: "팀장 의견", size: "크기", uploader: "올린 사람",
   assignees: "담당", order_date: "요청일", done: "완료일", result: "결과" };
 async function renderAdmLog() {
   const el = $("#page-admlog");

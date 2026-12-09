@@ -580,3 +580,30 @@ td.ctr, th.ctr { text-align: center; }
 .tf-box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; }
 .tf-dl { font-size: 12px; }
 .tf-btn { font-size: 11px; padding: 2px 8px; }
+
+/* 아이디어 인벤토리 */
+.idea-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; align-items: start; margin-bottom: 12px; }
+.idea-card { border-top: 4px solid var(--ac); padding: 16px 18px; }
+.idea-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.idea-head h3 { flex: 1 1 100%; order: 3; margin: 6px 0 0; font-size: 16px; overflow-wrap: anywhere; }
+.idea-head .btn-sm { margin-left: auto; }
+.idea-area { font-size: 12px; font-weight: 600; color: var(--ac); background: var(--as); border-radius: 999px; padding: 2px 9px; }
+.idea-meta { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; margin-top: 6px; }
+.idea-meta .av { width: 20px; height: 20px; font-size: 9px; }
+.idea-body { white-space: pre-wrap; margin-top: 10px; color: #3a4252; font-size: 14px; overflow-wrap: anywhere; }
+.idea-lead { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #f4ecdf; color: #6b4a12; font-size: 13px; white-space: pre-wrap; }
+.idea-lead b { margin-right: 6px; }
+.idea-foot { display: flex; gap: 8px; margin-top: 12px; }
+.idea-foot button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 12px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.idea-foot button:hover { color: var(--text); }
+.idea-like.on { color: #d6336c; border-color: #f3c1d3; background: #fdf0f5; }
+.idea-cbtn.on { color: var(--pri); border-color: var(--pri); }
+.idea-cmts { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+.idea-cm { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.idea-cm .av { width: 20px; height: 20px; font-size: 9px; }
+.idea-cm .link-btn { margin-left: auto; }
+.idea-cb { white-space: pre-wrap; font-size: 13px; margin: 2px 0 0 26px; overflow-wrap: anywhere; }
+.idea-cform { display: flex; gap: 6px; align-items: flex-end; }
+.idea-cform textarea { flex: 1; min-height: 40px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); resize: vertical; }
+.idea-cform textarea:focus { outline: none; border-color: var(--pri); }
+@media (max-width: 760px) { .idea-list { grid-template-columns: 1fr; } }
