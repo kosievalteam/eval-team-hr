@@ -18,7 +18,7 @@ const state = {
   rvFilter: { kind: "", field: "", who: "", stage: "_open", q: "", sort: ["accepted", -1] },
 };
 
-const PAGES = { dashboard: "대시보드", notices: "공지사항", events: "팀 일정", tasks: "팀주간업무", personal: "개인별업무", orders: "업무 요청", reviews: "협의검토", duty: "업무분장", minutes: "회의록", ideas: "아이디어 인벤토리", pclog: "공용 PC 사용대장", supply: "사무용품 신청대장", admlog: "사용 로그", leave: "복무관리" };
+const PAGES = { dashboard: "대시보드", notices: "공지사항", events: "팀 일정", tasks: "팀주간업무", personal: "개인별업무", orders: "업무 요청", reviews: "협의검토", duty: "업무분장", minutes: "회의록", ideas: "아이디어 노트", pclog: "공용 PC 사용대장", supply: "사무용품 신청대장", admlog: "사용 로그", leave: "복무관리" };
 const LEAVE_CATS = ["연차", "오전반차", "오후반차", "공가"];
 const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 const $ = (s, el = document) => el.querySelector(s);
@@ -1639,7 +1639,7 @@ async function saveTaskFiles(root, files, keepVal, add) {
   }
 }
 
-/* ------------------------------------------------------------ 업무 › 아이디어 인벤토리 */
+/* ------------------------------------------------------------ 업무 › 아이디어 노트 */
 // 팀원 누구나 아이디어를 올리고 공감·의견을 단다. 수정·삭제는 작성자·관리자.
 // 진행 상태와 팀장 의견은 관리자(팀장)만 바꾼다(DB 트리거 hr_ideas_guard가 막음).
 const IDEA_STATUS = ["제안", "검토 중", "채택", "보류", "완료"];

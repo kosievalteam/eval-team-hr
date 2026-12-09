@@ -581,7 +581,7 @@ td.ctr, th.ctr { text-align: center; }
 .tf-dl { font-size: 12px; }
 .tf-btn { font-size: 11px; padding: 2px 8px; }
 
-/* 아이디어 인벤토리 */
+/* 아이디어 노트 */
 .idea-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; align-items: start; margin-bottom: 12px; }
 .idea-card { border-top: 4px solid var(--ac); padding: 16px 18px; }
 .idea-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
